@@ -19,7 +19,7 @@
 | `outputSchema` | string | omitted | Optional JSON Schema file path (`--output-schema`). |
 | `capacityThreshold` | integer >= 1 | `2` | Aborts the Codex process immediately once `Selected model is at capacity` error events reach this count, returning `abortedReason: "model_at_capacity"`. |
 | `rawPrompt` | boolean | `false` | Skip prepending the default worker constraint header. |
-| `keepSkills` | boolean | `false` | Keep host skill discovery enabled instead of passing `--enable skip_host_skill_discovery`. |
+| `keepSkills` | boolean | `true` | Allow Codex to discover and read installed/repository skills on demand (while disabling recursive delegation skills `claude-consult` and `claude-web`). Set to `false` to pass `--enable skip_host_skill_discovery`. |
 | `keepPlugins` | boolean | `false` | Keep desktop plugins from `config.toml` enabled. |
 | `keepMcp` | boolean | `false` | Keep MCP servers from `config.toml` enabled. |
 | `dryRun` | boolean | `false` | Return the resolved command and arguments without spawning Codex. |
@@ -29,7 +29,7 @@
 By default, every invocation inherits auth, model provider, trusted projects, and host `developer_instructions` from `$CODEX_HOME/config.toml` while stripping desktop bloat and recursion risks:
 
 - `--disable hooks` so Codex Desktop `Interrupt`/`SessionEnd` hooks do not fire.
-- `--enable skip_host_skill_discovery` + `-c suppress_unstable_features_warning=true` so Codex does not reload host skills (`tidy-code`, `claude-consult`, `claude-web`, etc.).
+- Keeps host and repository skill discovery enabled by default so Codex can read needed skills on its own, while passing `-c skills.config=[{name="claude-consult",enabled=false},{name="claude-web",enabled=false}]` to block recursive delegation skills (preserving any user `[[skills.config]]` entries in `config.toml`). Pass `keepSkills: false` to enable `--enable skip_host_skill_discovery` + `-c suppress_unstable_features_warning=true` instead.
 - `-c notify=[]` so desktop turn-ended notifications do not fire.
 - Auto-disables `[plugins.*]` and `[mcp_servers.*]` entries found in `$CODEX_HOME/config.toml` via `-c ...enabled=false` unless explicitly kept.
 

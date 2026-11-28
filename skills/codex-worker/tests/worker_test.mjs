@@ -59,11 +59,19 @@ test('buildCodexInvocation enforces safe defaults for analyze, execute, review, 
     assert.ok(analyze.args.includes('--ephemeral'));
     assert.ok(analyze.args.includes('--disable'));
     assert.ok(analyze.args.includes('hooks'));
-    assert.ok(analyze.args.includes('skip_host_skill_discovery'));
+    assert.equal(analyze.args.includes('skip_host_skill_discovery'), false);
+    assert.ok(analyze.args.includes('skills.config=[{name="claude-consult",enabled=false},{name="claude-web",enabled=false}]'));
     assert.ok(analyze.args.includes('notify=[]'));
     assert.ok(analyze.args.includes('plugins."chrome@openai-bundled".enabled=false'));
     assert.ok(analyze.args.includes('mcp_servers.node_repl.enabled=false'));
-    assert.match(analyze.stdinPrompt, /Do not load or apply host skills/);
+    assert.match(analyze.stdinPrompt, /read and apply relevant installed or repository skills on your own/);
+    assert.match(analyze.stdinPrompt, /Never invoke recursive delegation skills/);
+
+    const noSkills = buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'Read README.', keepSkills: false }, env);
+    assert.ok(noSkills.args.includes('skip_host_skill_discovery'));
+    assert.ok(noSkills.args.includes('suppress_unstable_features_warning=true'));
+    assert.equal(noSkills.args.some(arg => arg.startsWith('skills.config=')), false);
+    assert.match(noSkills.stdinPrompt, /Do not load or apply host skills/);
 
     const execute = buildCodexInvocation({
       mode: 'execute',

@@ -9,14 +9,21 @@ const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'ultra', 'persistent'
 const DEFAULT_EFFORT = { analyze: 'medium', review: 'high', execute: 'max', resume: 'max' };
 const DEFAULT_CAPACITY_THRESHOLD = 2;
 const MODEL_CAPACITY_RE = /selected model is at capacity\b/i;
+const BLOCKED_RECURSIVE_SKILLS = ['claude-consult', 'claude-web'];
+const BLOCKED_SKILLS_CONFIG = `skills.config=[${BLOCKED_RECURSIVE_SKILLS.map((name) => `{name="${name}",enabled=false}`).join(',')}]`;
 
-const WORKER_PREAMBLE = [
-  'Worker execution rules:',
-  '- Execute only the assigned task within the stated file and command boundaries.',
-  '- Do not load or apply host skills (such as tidy-code, audit-refactor-project, claude-consult, or claude-web) and do not delegate to other agents.',
-  '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
-  '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
-].join('\n');
+function buildWorkerPreamble(keepSkills) {
+  const skillRule = keepSkills
+    ? '- You may read and apply relevant installed or repository skills on your own when needed for the assigned task, while staying strictly within the stated task boundaries. Never invoke recursive delegation skills (claude-consult, claude-web) or delegate to other agents.'
+    : '- Do not load or apply host skills (such as tidy-code, audit-refactor-project, claude-consult, or claude-web) and do not delegate to other agents.';
+  return [
+    'Worker execution rules:',
+    '- Execute only the assigned task within the stated file and command boundaries.',
+    skillRule,
+    '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
+    '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
+  ].join('\n');
+}
 
 export function resolveCodexHome(env = process.env) {
   return env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -54,10 +61,10 @@ export function discoverConfigSuppressions(codexHome, { keepPlugins = false, kee
   return overrides;
 }
 
-export function buildPrompt(prompt, { rawPrompt = false } = {}) {
+export function buildPrompt(prompt, { rawPrompt = false, keepSkills = true } = {}) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new Error('prompt is required and must be non-empty.');
-  return rawPrompt ? text : `${WORKER_PREAMBLE}\n\n---\n\n${text}`;
+  return rawPrompt ? text : `${buildWorkerPreamble(keepSkills)}\n\n---\n\n${text}`;
 }
 
 export function buildCodexInvocation(options = {}, env = process.env) {
@@ -76,6 +83,7 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   }
 
   const persist = mode === 'resume' ? true : Boolean(options.persist);
+  const keepSkills = options.keepSkills !== false;
   const codexHome = resolveCodexHome(env);
   const args = ['exec'];
 
@@ -88,7 +96,9 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   // Common isolation flags
   args.push('--json');
   args.push('--disable', 'hooks');
-  if (!options.keepSkills) {
+  if (keepSkills) {
+    args.push('-c', BLOCKED_SKILLS_CONFIG);
+  } else {
     args.push('--enable', 'skip_host_skill_discovery');
     args.push('-c', 'suppress_unstable_features_warning=true');
   }
@@ -144,15 +154,15 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     if (!sessionId || sessionId === '--last') {
       throw new Error('resume mode requires an explicit sessionId (never --last).');
     }
-    stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt) });
+    stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt), keepSkills });
     args.push(sessionId, '-');
   } else if (mode === 'review') {
     if (options.prompt && String(options.prompt).trim()) {
-      stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt) });
+      stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt), keepSkills });
       args.push('-');
     }
   } else {
-    stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt) });
+    stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt), keepSkills });
     args.push('-');
   }
 

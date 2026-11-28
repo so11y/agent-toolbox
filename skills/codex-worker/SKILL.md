@@ -2,8 +2,9 @@
 name: codex-worker
 description: >-
   Delegate bounded, well-specified file reading, codebase sweeps, batch edits,
-  test-fix loops, or diff reviews to local Codex CLI as a strict execution
-  worker without loading host skills or widening scope. Use when the user
+  test-fix loops, or diff reviews to local Codex CLI as a bounded execution
+  worker that can read needed skills on demand without widening scope or
+  delegating recursively. Use when the user
   authorizes Codex in this conversation (for example with "@codex",
   "/codex-worker", or phrases like "let codex read these files", "have codex
   execute this plan", "ask codex to review this diff", "offload this to
@@ -15,16 +16,16 @@ description: >-
 
 # Codex Worker
 
-Use local Codex CLI as a bounded execution worker. The calling agent owns architecture, planning, task boundaries, and final verification; Codex executes the assigned step strictly without loading host skills, inventing refactors, or delegating further.
+Use local Codex CLI as a bounded execution worker. The calling agent owns architecture, planning, task boundaries, and final verification; Codex may discover and read relevant skills on its own when needed for the assigned step, while staying strictly within scope and never delegating further.
 
 ## Division of responsibility
 
 - **Conversation-level authorization; then use Codex actively.** Do not invoke Codex in a new conversation until the user authorizes it once (for example with `@codex`, `/codex-worker`, or an explicit request). Once authorized in the current conversation, that authorization stays active for follow-up messages—do not require the user to repeat `@codex` every turn—until the user explicitly says to stop using Codex. While active, do not hesitate or take over heavy execution work out of habit: actively delegate bounded implementation, batch caller updates, test writing, test-fix loops, rework after diff review, and independent `review` to Codex across as many sequential steps as needed.
 - **Keep firsthand control of core architecture.** Read core contracts, key entry points, and critical state transitions directly in the calling agent so design decisions never rely on secondhand summaries. When using `analyze` for broad mechanical sweeps (finding all callers, references, or log entries), require exact `path:line` factual indexes rather than vague summaries, and spot-check critical locations directly in source.
 - **Hard concurrency cap of 2 (prefer serial = 1).** Default to 1 active Codex process at a time when tasks are sequential, dependent, or touch the same files. When two tasks are genuinely independent (such as disjoint read-only sweeps or isolated `--worktree` edits), you may run up to **2** Codex processes concurrently—never exceed 2, to avoid account rate limits or risk-control flags.
-- **Decide here; execute there.** Apply planning or code-quality skills (such as `tidy-code`, `decision-lock`, or `concise-plan-docs`) in the calling agent, then send Codex concrete instructions, target paths, forbidden areas, and exact checks.
-- **No double skill loading.** By default, the bundled wrapper disables host skill discovery, hooks, desktop notifications, MCP servers, and desktop plugins so Codex stays fast, lean, and strictly obedient to the task prompt.
-- **No recursive delegation.** Never let Codex invoke `claude-consult`, `claude-web`, or nested Codex sessions.
+- **Decide boundaries here; allow on-demand skill reading there.** The calling agent owns architectural decisions, target paths, forbidden areas, and verification criteria. Codex is authorized to discover and read relevant installed or repository skills (such as `tidy-code`, `code-analysis`, `decision-lock`, `concise-plan-docs`, or `audit-refactor-project`) on its own whenever they fit the assigned step—while still strictly respecting task scope and non-goals.
+- **Keep desktop bloat off; allow non-recursive skills.** By default, the bundled wrapper keeps skill discovery enabled while disabling recursive-delegation skills (`claude-consult`, `claude-web`), hooks, desktop notifications, MCP servers, and desktop plugins so Codex can read needed skills without desktop overhead or recursion. Pass `keepSkills: false` only when you explicitly want to suppress all host skill discovery.
+- **No recursive delegation.** Never let Codex invoke `claude-consult`, `claude-web`, or nested Codex/agent sessions.
 
 ## Modes
 
