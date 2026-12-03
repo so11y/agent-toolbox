@@ -176,12 +176,22 @@ test('buildCodexInvocation enforces strict no-skills defaults across analyze, ex
     assert.equal(resume.args.at(-2), '01a21612-ed2f-77d2-8725-38e2527d097d');
     assert.equal(resume.args.at(-1), '-');
 
+    const withSkills = buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'Discuss architecture.', keepSkills: true }, env);
+    assert.equal(withSkills.args.includes('skip_host_skill_discovery'), false);
+    assert.equal(withSkills.args.includes('skills.include_instructions=false'), false);
+    assert.ok(withSkills.args.includes('skills.config=[{name="claude-consult",enabled=false},{name="claude-web",enabled=false}]'));
+    assert.match(withSkills.stdinPrompt, /read and apply relevant non-recursive installed or repository skills/);
+    assert.match(getDevInst(withSkills.args), /read and apply relevant non-recursive installed or repository skills/);
+
+    const raw = buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'Raw task.', rawPrompt: true }, env);
+    assert.equal(raw.stdinPrompt, 'Raw task.');
+    assert.equal(raw.args.some(arg => arg.startsWith('developer_instructions=')), false);
+    assert.ok(raw.args.includes('skip_host_skill_discovery'));
+    assert.ok(raw.args.includes('skills.include_instructions=false'));
+
     assert.throws(() => buildCodexInvocation({ mode: 'resume', cwd: tmp, prompt: 'hi' }, env), /explicit sessionId/);
     assert.throws(() => buildCodexInvocation({ mode: 'resume', cwd: tmp, sessionId: '--last', prompt: 'hi' }, env), /explicit sessionId/);
     assert.throws(() => buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'hi', dangerouslyBypass: true }, env), /disabled/);
-    assert.throws(() => buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'hi', keepSkills: true }, env), /keepSkills has been removed/);
-    assert.throws(() => buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'hi', keepSkills: false }, env), /keepSkills has been removed/);
-    assert.throws(() => buildCodexInvocation({ mode: 'analyze', cwd: tmp, prompt: 'hi', rawPrompt: true }, env), /rawPrompt is disabled/);
     assert.throws(() => buildCodexInvocation({ mode: 'review', cwd: tmp, review: { uncommitted: true, base: 'main' } }, env), /at most one/);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });

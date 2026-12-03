@@ -18,6 +18,8 @@
 | `review` | `{ uncommitted?, base?, commit?, title? }` | `{ uncommitted: true }` | Diff target for `review` mode. Supply at most one of `uncommitted`, `base`, or `commit`. |
 | `outputSchema` | string | omitted | Optional JSON Schema file path (`--output-schema`). |
 | `capacityThreshold` | integer >= 1 | `2` | Aborts the Codex process immediately once `Selected model is at capacity` error events reach this count, returning `abortedReason: "model_at_capacity"`. |
+| `rawPrompt` | boolean | `false` | Opt-in to skip injecting the default worker preamble into `stdin` and `developer_instructions`. |
+| `keepSkills` | boolean | `false` | Opt-in to allow Codex to discover and read non-recursive skills (for joint Gemini + Codex discussion/analysis); recursive delegation skills `claude-consult` and `claude-web` remain blocked. |
 | `keepPlugins` | boolean | `false` | Keep desktop plugins from `config.toml` enabled. |
 | `keepMcp` | boolean | `false` | Keep MCP servers from `config.toml` enabled. |
 | `dryRun` | boolean | `false` | Return the resolved command and arguments without spawning Codex. |
@@ -27,8 +29,8 @@
 By default, every invocation inherits auth, model provider, trusted projects, and host `developer_instructions` from `$CODEX_HOME/config.toml` while enforcing strict no-skills worker mode and stripping desktop bloat:
 
 - `--disable hooks` so Codex Desktop `Interrupt`/`SessionEnd` hooks do not fire.
-- `--enable skip_host_skill_discovery`, `-c skills.include_instructions=false`, and `-c suppress_unstable_features_warning=true` so Codex never discovers or injects host/repository skills. `keepSkills` and `rawPrompt` are rejected.
-- Appends the strict `WORKER_PREAMBLE` to `-c developer_instructions=...` (preserving any existing host `developer_instructions` from `config.toml`) and prepends it to every `stdin` prompt, covering `analyze`, `execute`, `review`, and `resume`.
+- By default (`keepSkills: false`), passes `--enable skip_host_skill_discovery`, `-c skills.include_instructions=false`, and `-c suppress_unstable_features_warning=true` so Codex does not discover or inject host/repository skills. When `keepSkills: true` is explicitly passed for joint thinking/discussion, omits those flags and passes `-c skills.config=[{name="claude-consult",enabled=false},{name="claude-web",enabled=false}]` so recursive delegation skills remain blocked.
+- By default (`rawPrompt: false`), appends the worker preamble to `-c developer_instructions=...` (preserving any existing host `developer_instructions` from `config.toml`) and prepends it to every `stdin` prompt, covering `analyze`, `execute`, `review`, and `resume`.
 - `-c notify=[]` so desktop turn-ended notifications do not fire.
 - Auto-disables `[plugins.*]` and `[mcp_servers.*]` entries found in `$CODEX_HOME/config.toml` via `-c ...enabled=false` unless explicitly kept.
 

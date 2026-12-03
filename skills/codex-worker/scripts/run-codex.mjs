@@ -9,16 +9,29 @@ const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'ultra', 'persistent'
 const DEFAULT_EFFORT = { analyze: 'medium', review: 'high', execute: 'max', resume: 'max' };
 const DEFAULT_CAPACITY_THRESHOLD = 2;
 const MODEL_CAPACITY_RE = /selected model is at capacity\b/i;
+const BLOCKED_RECURSIVE_SKILLS = ['claude-consult', 'claude-web'];
+const BLOCKED_SKILLS_CONFIG = `skills.config=[${BLOCKED_RECURSIVE_SKILLS.map((name) => `{name="${name}",enabled=false}`).join(',')}]`;
 
-export const WORKER_PREAMBLE = [
-  'Worker execution rules:',
-  '- Execute only the assigned task within the stated file and command boundaries.',
-  '- Follow engineering rules in the repository AGENTS.md, but never discover, read, load, or apply any skills (host, repository, or bundled SKILL.md files).',
-  '- If AGENTS.md or repository docs instruct using a skill (such as decision-lock, audit-refactor-project, tidy-code, concise-plan-docs, or code-analysis), that skill belongs strictly to the calling agent, not to you. Follow only the concrete constraints given in this prompt; if a conflict or missing constraint blocks safe execution, stop and report the conflict back to the caller.',
-  '- Never invoke recursive delegation skills (such as claude-consult or claude-web) or delegate to other agents.',
-  '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
-  '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
-].join('\n');
+export function buildWorkerPreamble(keepSkills = false) {
+  const skillRules = keepSkills
+    ? [
+        '- Follow engineering rules in the repository AGENTS.md. You may read and apply relevant non-recursive installed or repository skills when needed for joint analysis or discussion, while staying strictly within the stated task boundaries.'
+      ]
+    : [
+        '- Follow engineering rules in the repository AGENTS.md, but never discover, read, load, or apply any skills (host, repository, or bundled SKILL.md files).',
+        '- If AGENTS.md or repository docs instruct using a skill (such as decision-lock, audit-refactor-project, tidy-code, concise-plan-docs, or code-analysis), that skill belongs strictly to the calling agent, not to you. Follow only the concrete constraints given in this prompt; if a conflict or missing constraint blocks safe execution, stop and report the conflict back to the caller.'
+      ];
+  return [
+    'Worker execution rules:',
+    '- Execute only the assigned task within the stated file and command boundaries.',
+    ...skillRules,
+    '- Never invoke recursive delegation skills (such as claude-consult or claude-web) or delegate to other agents.',
+    '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
+    '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
+  ].join('\n');
+}
+
+export const WORKER_PREAMBLE = buildWorkerPreamble(false);
 
 export function resolveCodexHome(env = process.env) {
   return env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -102,10 +115,10 @@ export function discoverConfigSuppressions(codexHome, { keepPlugins = false, kee
   return overrides;
 }
 
-export function buildPrompt(prompt) {
+export function buildPrompt(prompt, { rawPrompt = false, keepSkills = false } = {}) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new Error('prompt is required and must be non-empty.');
-  return `${WORKER_PREAMBLE}\n\n---\n\n${text}`;
+  return rawPrompt ? text : `${buildWorkerPreamble(keepSkills)}\n\n---\n\n${text}`;
 }
 
 export function buildCodexInvocation(options = {}, env = process.env) {
@@ -116,12 +129,6 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   if (options.dangerouslyBypass) {
     throw new Error('dangerouslyBypass is disabled in codex-worker.');
   }
-  if (options.keepSkills !== undefined) {
-    throw new Error('keepSkills has been removed from codex-worker; Codex always runs without skills.');
-  }
-  if (options.rawPrompt) {
-    throw new Error('rawPrompt is disabled in codex-worker; the strict worker preamble is always enforced.');
-  }
 
   const cwd = path.resolve(options.cwd || process.cwd());
   const effort = options.effort || DEFAULT_EFFORT[mode];
@@ -130,6 +137,8 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   }
 
   const persist = mode === 'resume' ? true : Boolean(options.persist);
+  const keepSkills = Boolean(options.keepSkills);
+  const rawPrompt = Boolean(options.rawPrompt);
   const codexHome = resolveCodexHome(env);
   const existingDeveloperInstructions = readExistingDeveloperInstructions(codexHome);
   const reviewPromptText = mode === 'review' ? String(options.prompt ?? '').trim() : '';
@@ -144,9 +153,10 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   const inlineReviewFocus = mode === 'review' && hasExplicitReviewTarget && reviewPromptText
     ? `Review focus:\n${reviewPromptText}`
     : '';
+  const preamble = rawPrompt ? '' : buildWorkerPreamble(keepSkills);
   const mergedDeveloperInstructions = [
     existingDeveloperInstructions,
-    WORKER_PREAMBLE,
+    preamble,
     inlineReviewFocus
   ].filter(Boolean).join('\n\n');
 
@@ -158,15 +168,21 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     args.push('review');
   }
 
-  // Common strict isolation flags (skills are always disabled in codex-worker)
+  // Common isolation flags (strict no-skills by default; keepSkills: true is explicit opt-in)
   args.push('--json');
   args.push('--disable', 'hooks');
-  args.push('--enable', 'skip_host_skill_discovery');
-  args.push('-c', 'skills.include_instructions=false');
-  args.push('-c', 'suppress_unstable_features_warning=true');
+  if (keepSkills) {
+    args.push('-c', BLOCKED_SKILLS_CONFIG);
+  } else {
+    args.push('--enable', 'skip_host_skill_discovery');
+    args.push('-c', 'skills.include_instructions=false');
+    args.push('-c', 'suppress_unstable_features_warning=true');
+  }
   args.push('-c', 'notify=[]');
   args.push('-c', `model_reasoning_effort="${effort}"`);
-  args.push('-c', `developer_instructions=${JSON.stringify(mergedDeveloperInstructions)}`);
+  if (preamble || inlineReviewFocus) {
+    args.push('-c', `developer_instructions=${JSON.stringify(mergedDeveloperInstructions)}`);
+  }
 
   for (const expr of discoverConfigSuppressions(codexHome, {
     keepPlugins: Boolean(options.keepPlugins),
@@ -212,15 +228,15 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     if (!sessionId || sessionId === '--last') {
       throw new Error('resume mode requires an explicit sessionId (never --last).');
     }
-    stdinPrompt = buildPrompt(options.prompt);
+    stdinPrompt = buildPrompt(options.prompt, { rawPrompt, keepSkills });
     args.push(sessionId, '-');
   } else if (mode === 'review') {
     if (reviewPromptText && !hasExplicitReviewTarget) {
-      stdinPrompt = buildPrompt(reviewPromptText);
+      stdinPrompt = buildPrompt(reviewPromptText, { rawPrompt, keepSkills });
       args.push('-');
     }
   } else {
-    stdinPrompt = buildPrompt(options.prompt);
+    stdinPrompt = buildPrompt(options.prompt, { rawPrompt, keepSkills });
     args.push('-');
   }
 
