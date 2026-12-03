@@ -13,7 +13,7 @@ skills/                         八个技能的唯一源码，说明和界面元
     references/
     tests/                      本地停止测试和可选真实请求测试
   codex-worker/
-    scripts/run-codex.mjs       本地无头调用 Codex CLI 的隔离包装脚本
+    scripts/run-codex.mjs       本地无头调用 Codex CLI 的严格无技能隔离包装脚本
     references/
     tests/                      参数构建与 JSONL 解析测试
   audit-refactor-project/
@@ -21,6 +21,8 @@ skills/                         八个技能的唯一源码，说明和界面元
   concise-plan-docs/
   decision-lock/
   tidy-code/
+hooks/                          Antigravity 生命周期钩子脚本
+  skill-gate.mjs                PreToolUse 硬门禁：校验 AGENTS.md 与点名 SKILL.md 已 read_file
 server/                         服务器独立安装的程序及其部署工具
   claude-consult/
     remote_review.py            服务器桥接入口
@@ -109,6 +111,9 @@ node server/deploy.mjs
 ```powershell
 # 隔离的链接安装、配置迁移和重复安装测试
 node --test tests/install_test.mjs
+
+# PreToolUse 技能硬门禁钩子与 codex-worker 单元测试
+node --test tests/skill_gate_test.mjs skills/codex-worker/tests/worker_test.mjs
 
 # 本机执行；需要连接配置，使用隔离记录，通过 SSH 验证停止和恢复，不调用模型
 node skills/claude-consult/tests/local_stop_test.mjs

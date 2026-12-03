@@ -9,24 +9,65 @@ const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'ultra', 'persistent'
 const DEFAULT_EFFORT = { analyze: 'medium', review: 'high', execute: 'max', resume: 'max' };
 const DEFAULT_CAPACITY_THRESHOLD = 2;
 const MODEL_CAPACITY_RE = /selected model is at capacity\b/i;
-const BLOCKED_RECURSIVE_SKILLS = ['claude-consult', 'claude-web'];
-const BLOCKED_SKILLS_CONFIG = `skills.config=[${BLOCKED_RECURSIVE_SKILLS.map((name) => `{name="${name}",enabled=false}`).join(',')}]`;
 
-function buildWorkerPreamble(keepSkills) {
-  const skillRule = keepSkills
-    ? '- You may read and apply relevant installed or repository skills on your own when needed for the assigned task, while staying strictly within the stated task boundaries. Never invoke recursive delegation skills (claude-consult, claude-web) or delegate to other agents.'
-    : '- Do not load or apply host skills (such as tidy-code, audit-refactor-project, claude-consult, or claude-web) and do not delegate to other agents.';
-  return [
-    'Worker execution rules:',
-    '- Execute only the assigned task within the stated file and command boundaries.',
-    skillRule,
-    '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
-    '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
-  ].join('\n');
-}
+export const WORKER_PREAMBLE = [
+  'Worker execution rules:',
+  '- Execute only the assigned task within the stated file and command boundaries.',
+  '- Follow engineering rules in the repository AGENTS.md, but never discover, read, load, or apply any skills (host, repository, or bundled SKILL.md files).',
+  '- If AGENTS.md or repository docs instruct using a skill (such as decision-lock, audit-refactor-project, tidy-code, concise-plan-docs, or code-analysis), that skill belongs strictly to the calling agent, not to you. Follow only the concrete constraints given in this prompt; if a conflict or missing constraint blocks safe execution, stop and report the conflict back to the caller.',
+  '- Never invoke recursive delegation skills (such as claude-consult or claude-web) or delegate to other agents.',
+  '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
+  '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
+].join('\n');
 
 export function resolveCodexHome(env = process.env) {
   return env.CODEX_HOME || path.join(os.homedir(), '.codex');
+}
+
+export function readExistingDeveloperInstructions(codexHome) {
+  const configPath = path.join(codexHome, 'config.toml');
+  if (!fs.existsSync(configPath)) return '';
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const firstTableIdx = raw.search(/^\s*\[/m);
+  const topLevel = firstTableIdx === -1 ? raw : raw.slice(0, firstTableIdx);
+
+  const match = topLevel.match(/^\s*developer_instructions\s*=\s*/m);
+  if (!match) return '';
+  const rest = topLevel.slice(match.index + match[0].length);
+
+  if (rest.startsWith("'''")) {
+    const end = rest.indexOf("'''", 3);
+    if (end === -1) return '';
+    return rest.slice(3, end).replace(/^\r?\n/, '').trim();
+  }
+  if (rest.startsWith('"""')) {
+    const end = rest.indexOf('"""', 3);
+    if (end === -1) return '';
+    return rest.slice(3, end).replace(/^\r?\n/, '').trim();
+  }
+  if (rest.startsWith('"')) {
+    let escaped = false;
+    for (let i = 1; i < rest.length; i += 1) {
+      const ch = rest[i];
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        try {
+          return JSON.parse(rest.slice(0, i + 1)).trim();
+        } catch {
+          return rest.slice(1, i).trim();
+        }
+      }
+    }
+    return '';
+  }
+  if (rest.startsWith("'")) {
+    const end = rest.indexOf("'", 1);
+    return end === -1 ? '' : rest.slice(1, end).trim();
+  }
+  return '';
 }
 
 export function discoverConfigSuppressions(codexHome, { keepPlugins = false, keepMcp = false } = {}) {
@@ -61,10 +102,10 @@ export function discoverConfigSuppressions(codexHome, { keepPlugins = false, kee
   return overrides;
 }
 
-export function buildPrompt(prompt, { rawPrompt = false, keepSkills = true } = {}) {
+export function buildPrompt(prompt) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new Error('prompt is required and must be non-empty.');
-  return rawPrompt ? text : `${buildWorkerPreamble(keepSkills)}\n\n---\n\n${text}`;
+  return `${WORKER_PREAMBLE}\n\n---\n\n${text}`;
 }
 
 export function buildCodexInvocation(options = {}, env = process.env) {
@@ -75,6 +116,12 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   if (options.dangerouslyBypass) {
     throw new Error('dangerouslyBypass is disabled in codex-worker.');
   }
+  if (options.keepSkills !== undefined) {
+    throw new Error('keepSkills has been removed from codex-worker; Codex always runs without skills.');
+  }
+  if (options.rawPrompt) {
+    throw new Error('rawPrompt is disabled in codex-worker; the strict worker preamble is always enforced.');
+  }
 
   const cwd = path.resolve(options.cwd || process.cwd());
   const effort = options.effort || DEFAULT_EFFORT[mode];
@@ -83,8 +130,26 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   }
 
   const persist = mode === 'resume' ? true : Boolean(options.persist);
-  const keepSkills = options.keepSkills !== false;
   const codexHome = resolveCodexHome(env);
+  const existingDeveloperInstructions = readExistingDeveloperInstructions(codexHome);
+  const reviewPromptText = mode === 'review' ? String(options.prompt ?? '').trim() : '';
+  const review = mode === 'review' ? (options.review || {}) : {};
+  const reviewTargetCount = mode === 'review'
+    ? [Boolean(review.uncommitted), Boolean(review.base), Boolean(review.commit)].filter(Boolean).length
+    : 0;
+  if (reviewTargetCount > 1) {
+    throw new Error('review accepts at most one of uncommitted, base, or commit.');
+  }
+  const hasExplicitReviewTarget = reviewTargetCount === 1;
+  const inlineReviewFocus = mode === 'review' && hasExplicitReviewTarget && reviewPromptText
+    ? `Review focus:\n${reviewPromptText}`
+    : '';
+  const mergedDeveloperInstructions = [
+    existingDeveloperInstructions,
+    WORKER_PREAMBLE,
+    inlineReviewFocus
+  ].filter(Boolean).join('\n\n');
+
   const args = ['exec'];
 
   if (mode === 'resume') {
@@ -93,17 +158,15 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     args.push('review');
   }
 
-  // Common isolation flags
+  // Common strict isolation flags (skills are always disabled in codex-worker)
   args.push('--json');
   args.push('--disable', 'hooks');
-  if (keepSkills) {
-    args.push('-c', BLOCKED_SKILLS_CONFIG);
-  } else {
-    args.push('--enable', 'skip_host_skill_discovery');
-    args.push('-c', 'suppress_unstable_features_warning=true');
-  }
+  args.push('--enable', 'skip_host_skill_discovery');
+  args.push('-c', 'skills.include_instructions=false');
+  args.push('-c', 'suppress_unstable_features_warning=true');
   args.push('-c', 'notify=[]');
   args.push('-c', `model_reasoning_effort="${effort}"`);
+  args.push('-c', `developer_instructions=${JSON.stringify(mergedDeveloperInstructions)}`);
 
   for (const expr of discoverConfigSuppressions(codexHome, {
     keepPlugins: Boolean(options.keepPlugins),
@@ -127,15 +190,10 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     }
   } else if (mode === 'review') {
     args.push('-c', 'sandbox_mode="read-only"');
-    const review = options.review || {};
-    const targets = [Boolean(review.uncommitted), Boolean(review.base), Boolean(review.commit)].filter(Boolean).length;
-    if (targets > 1) {
-      throw new Error('review accepts at most one of uncommitted, base, or commit.');
-    }
     if (review.uncommitted) args.push('--uncommitted');
     else if (review.base) args.push('--base', String(review.base));
     else if (review.commit) args.push('--commit', String(review.commit));
-    else args.push('--uncommitted');
+    else if (!reviewPromptText) args.push('--uncommitted');
     if (review.title) args.push('--title', String(review.title));
   }
 
@@ -154,15 +212,15 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     if (!sessionId || sessionId === '--last') {
       throw new Error('resume mode requires an explicit sessionId (never --last).');
     }
-    stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt), keepSkills });
+    stdinPrompt = buildPrompt(options.prompt);
     args.push(sessionId, '-');
   } else if (mode === 'review') {
-    if (options.prompt && String(options.prompt).trim()) {
-      stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt), keepSkills });
+    if (reviewPromptText && !hasExplicitReviewTarget) {
+      stdinPrompt = buildPrompt(reviewPromptText);
       args.push('-');
     }
   } else {
-    stdinPrompt = buildPrompt(options.prompt, { rawPrompt: Boolean(options.rawPrompt), keepSkills });
+    stdinPrompt = buildPrompt(options.prompt);
     args.push('-');
   }
 

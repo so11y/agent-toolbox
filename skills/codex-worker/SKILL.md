@@ -2,29 +2,32 @@
 name: codex-worker
 description: >-
   Delegate bounded, well-specified file reading, codebase sweeps, batch edits,
-  test-fix loops, or diff reviews to local Codex CLI as a bounded execution
-  worker that can read needed skills on demand without widening scope or
-  delegating recursively. Use when the user
-  authorizes Codex in this conversation (for example with "@codex",
-  "/codex-worker", or phrases like "let codex read these files", "have codex
-  execute this plan", "ask codex to review this diff", "offload this to
-  codex"); once authorized in a conversation, authorization stays active for
-  follow-up turns until the user asks to stop using Codex. Without prior
-  authorization in the conversation, handle the task directly. Not for
+  test-fix loops, or diff reviews to local Codex CLI as a strict execution
+  worker without loading skills, widening scope, or delegating recursively.
+  Use when the user authorizes Codex in this conversation (for example with
+  "@codex", "/codex-worker", or phrases like "let codex read these files",
+  "have codex execute this plan", "ask codex to review this diff", "offload
+  this to codex"); once authorized in a conversation, authorization stays
+  active for follow-up turns until the user asks to stop using Codex. Without
+  prior authorization in the conversation, handle the task directly. Not for
   open-ended architecture design.
 ---
 
 # Codex Worker
 
-Use local Codex CLI as a bounded execution worker. The calling agent owns architecture, planning, task boundaries, and final verification; Codex may discover and read relevant skills on its own when needed for the assigned step, while staying strictly within scope and never delegating further.
+Use local Codex CLI as a strict, bounded execution worker. The calling agent owns architecture, skill reading, planning, task boundaries, and final verification; Codex executes the assigned step strictly without discovering, reading, or applying any skills, inventing refactors, or delegating further.
 
 ## Division of responsibility
 
 - **Conversation-level authorization; then use Codex actively.** Do not invoke Codex in a new conversation until the user authorizes it once (for example with `@codex`, `/codex-worker`, or an explicit request). Once authorized in the current conversation, that authorization stays active for follow-up messages—do not require the user to repeat `@codex` every turn—until the user explicitly says to stop using Codex. While active, do not hesitate or take over heavy execution work out of habit: actively delegate bounded implementation, batch caller updates, test writing, test-fix loops, rework after diff review, and independent `review` to Codex across as many sequential steps as needed.
 - **Keep firsthand control of core architecture.** Read core contracts, key entry points, and critical state transitions directly in the calling agent so design decisions never rely on secondhand summaries. When using `analyze` for broad mechanical sweeps (finding all callers, references, or log entries), require exact `path:line` factual indexes rather than vague summaries, and spot-check critical locations directly in source.
 - **Hard concurrency cap of 2 (prefer serial = 1).** Default to 1 active Codex process at a time when tasks are sequential, dependent, or touch the same files. When two tasks are genuinely independent (such as disjoint read-only sweeps or isolated `--worktree` edits), you may run up to **2** Codex processes concurrently—never exceed 2, to avoid account rate limits or risk-control flags.
-- **Decide boundaries here; allow on-demand skill reading there.** The calling agent owns architectural decisions, target paths, forbidden areas, and verification criteria. Codex is authorized to discover and read relevant installed or repository skills (such as `tidy-code`, `code-analysis`, `decision-lock`, `concise-plan-docs`, or `audit-refactor-project`) on its own whenever they fit the assigned step—while still strictly respecting task scope and non-goals.
-- **Keep desktop bloat off; allow non-recursive skills.** By default, the bundled wrapper keeps skill discovery enabled while disabling recursive-delegation skills (`claude-consult`, `claude-web`), hooks, desktop notifications, MCP servers, and desktop plugins so Codex can read needed skills without desktop overhead or recursion. Pass `keepSkills: false` only when you explicitly want to suppress all host skill discovery.
+- **Decide here; execute there (mandatory `read_file` before delegation).** **Codex never loads skills, so the skill-delegation exemption does NOT apply.** Before calling `run-codex.mjs`, the calling agent MUST call `read_file` on:
+  1. the target repository's `AGENTS.md` (unless already auto-loaded from the active workspace);
+  2. the full `SKILL.md` of every installed skill referenced by that `AGENTS.md` or matched by the task (for example `decision-lock`, `audit-refactor-project`, `tidy-code`, `concise-plan-docs`, `code-analysis`);
+  3. the relevant core contracts and source entry points needed to form the plan.
+  Distill the concrete rules here, build the plan here, and pass explicit constraints to Codex.
+- **Strict no-skills isolation.** The bundled wrapper always disables skill discovery and skill instruction injection (`--enable skip_host_skill_discovery`, `-c skills.include_instructions=false`), hooks, desktop notifications, MCP servers, and desktop plugins, and enforces the strict worker preamble across `analyze`, `execute`, `review`, and `resume`.
 - **No recursive delegation.** Never let Codex invoke `claude-consult`, `claude-web`, or nested Codex/agent sessions.
 
 ## Modes
@@ -56,12 +59,13 @@ Resolve `scripts/run-codex.mjs` relative to this skill's directory. The wrapper 
 
 ## Prompting contract
 
-Every worker prompt should state:
+Every worker prompt MUST state:
 
 1. **Objective**: the exact question to answer or change to implement.
 2. **Scope**: target files or directories, plus explicit non-goals / off-limits paths.
-3. **Verification** (for `execute`): exact build, lint, or test commands to run.
-4. **Output format**: concise facts with file paths, line numbers, command exit codes, and blockers.
+3. **Concrete constraints with source paths**: the exact engineering and skill rules distilled by the calling agent from `AGENTS.md` and the read `SKILL.md` files, citing each source path (e.g. `AGENTS.md §3 T2`, `D:/code/agent-toolbox/skills/tidy-code/SKILL.md`). **Never offload judgment to Codex with vague skill handoffs** such as "clean up per `tidy-code`" or "apply `decision-lock`".
+4. **Verification** (for `execute`): exact build, lint, or test commands to run.
+5. **Output format**: concise facts with file paths, line numbers, command exit codes, and blockers.
 
 Keep prompts self-contained and concrete. Do not forward open-ended "make it better" requests.
 
