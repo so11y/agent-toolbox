@@ -13,7 +13,7 @@ skills/                         八个技能的唯一源码，说明和界面元
     references/
     tests/                      本地停止测试和可选真实请求测试
   codex-worker/
-    scripts/run-codex.mjs       本地无头调用 Codex CLI 的严格无技能隔离包装脚本
+    scripts/run-codex.mjs       本地无头调用 Codex CLI 的执行包装脚本（默认允许非递归技能，屏蔽递归委托与桌面噪音）
     references/
     tests/                      参数构建与 JSONL 解析测试
   audit-refactor-project/
@@ -22,7 +22,7 @@ skills/                         八个技能的唯一源码，说明和界面元
   decision-lock/
   tidy-code/
 hooks/                          Antigravity 生命周期钩子脚本
-  skill-gate.mjs                PreToolUse 硬门禁：校验 AGENTS.md 与点名 SKILL.md 已 read_file
+  skill-gate.mjs                PreToolUse 硬门禁：直接编辑或无技能模式校验 AGENTS.md 与点名 SKILL.md，默认 Codex 委托校验 AGENTS.md
 server/                         服务器独立安装的程序及其部署工具
   claude-consult/
     remote_review.py            服务器桥接入口

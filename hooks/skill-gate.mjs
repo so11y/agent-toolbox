@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const WORKSPACE_AGENT_DIRS = ['.agents', '.agent', '_agents', '_agent'];
 const RUN_CODEX_RE = /(?:^|[\s|&;(])["']?(?:[^"'\r\n|&;]*[\\/])?node(?:\.exe)?["']?\s+[^\r\n|&;]*run-codex\.mjs\b/i;
 const JSON_CWD_RE = /"cwd"\s*:\s*"((?:\\.|[^"\\])*)"/;
+const JSON_KEEP_SKILLS_FALSE_RE = /"keepSkills"\s*:\s*false\b/;
 
 export function canonicalizePath(filePath, baseDir = process.cwd()) {
   const resolved = path.resolve(baseDir, filePath);
@@ -56,6 +57,10 @@ function isFile(targetPath) {
 
 export function isRunCodexCommand(commandLine) {
   return typeof commandLine === 'string' && RUN_CODEX_RE.test(commandLine);
+}
+
+export function isCodexSkillsDisabled(commandLine) {
+  return typeof commandLine === 'string' && JSON_KEEP_SKILLS_FALSE_RE.test(commandLine);
 }
 
 export function extractCodexCwd(commandLine, fallbackCwd) {
@@ -313,6 +318,7 @@ export function evaluateSkillGate(payload, { homeDir = os.homedir() } = {}) {
   const baseCwd = payload?.cwd || payload?.workspacePaths?.[0] || process.cwd();
 
   let targetDir = null;
+  let requireReferencedSkills = true;
 
   if (toolName === 'edit_file' || toolName === 'write_file') {
     const rawTarget = unwrapArgString(args.Path ?? args.path ?? args.AbsolutePath ?? args.TargetFile);
@@ -326,6 +332,9 @@ export function evaluateSkillGate(payload, { homeDir = os.homedir() } = {}) {
     const commandLine = typeof args.CommandLine === 'string' ? args.CommandLine : '';
     if (!isRunCodexCommand(commandLine)) return { decision: 'allow' };
     targetDir = extractCodexCwd(commandLine, baseCwd);
+    // By default codex-worker enables non-recursive skill reading inside Codex;
+    // only require the calling agent to read referenced SKILL.md files when keepSkills: false.
+    requireReferencedSkills = isCodexSkillsDisabled(commandLine);
   } else {
     return { decision: 'allow' };
   }
@@ -335,7 +344,9 @@ export function evaluateSkillGate(payload, { homeDir = os.homedir() } = {}) {
     return { decision: 'allow' };
   }
 
-  const installedSkills = discoverInstalledSkills(targetDir, { homeDir });
+  const installedSkills = requireReferencedSkills
+    ? discoverInstalledSkills(targetDir, { homeDir })
+    : new Map();
   const requiredItems = [];
   const seenSkillNames = new Set();
 
@@ -347,6 +358,7 @@ export function evaluateSkillGate(payload, { homeDir = os.homedir() } = {}) {
         acceptedCanonicalPaths: new Set([canonicalizePath(agentsFile)])
       });
     }
+    if (!requireReferencedSkills) continue;
     let content = '';
     try {
       content = fs.readFileSync(agentsFile, 'utf8');

@@ -11,6 +11,7 @@ import {
   evaluateSkillGate,
   extractCodexCwd,
   extractReferencedSkills,
+  isCodexSkillsDisabled,
   isRunCodexCommand
 } from '../hooks/skill-gate.mjs';
 
@@ -182,13 +183,18 @@ test('evaluateSkillGate denies edit_file until required skills are read, exempti
   }
 });
 
-test('evaluateSkillGate requires AGENTS.md + skills when invoking run-codex.mjs on another repo', async () => {
+test('evaluateSkillGate requires only AGENTS.md for default run-codex.mjs and full skills when keepSkills: false', async () => {
   const fx = await createFixture();
   try {
-    const cmd = `@'\n${JSON.stringify({ mode: 'analyze', cwd: fx.repoDir, prompt: 'Check src/' })}\n'@ | node "D:/code/agent-toolbox/skills/codex-worker/scripts/run-codex.mjs"`;
-    const payload = {
-      cwd: fx.otherWorkspace,
-      workspacePaths: [fx.otherWorkspace],
+    const defaultCmd = `@'\n${JSON.stringify({ mode: 'analyze', cwd: fx.repoDir, prompt: 'Check src/' })}\n'@ | node "D:/code/agent-toolbox/skills/codex-worker/scripts/run-codex.mjs"`;
+    const noSkillsCmd = `@'\n${JSON.stringify({ mode: 'analyze', cwd: fx.repoDir, keepSkills: false, prompt: 'Check src/' })}\n'@ | node "D:/code/agent-toolbox/skills/codex-worker/scripts/run-codex.mjs"`;
+
+    assert.equal(isCodexSkillsDisabled(defaultCmd), false);
+    assert.equal(isCodexSkillsDisabled(noSkillsCmd), true);
+
+    const makePayload = (cmd, cwd = fx.otherWorkspace) => ({
+      cwd,
+      workspacePaths: [cwd],
       transcriptPath: fx.transcriptPath,
       artifactDirectoryPath: fx.artifactDir,
       stepIdx: 10,
@@ -196,14 +202,37 @@ test('evaluateSkillGate requires AGENTS.md + skills when invoking run-codex.mjs 
         name: 'run_command',
         args: { CommandLine: cmd }
       }
-    };
+    });
 
-    const denied = evaluateSkillGate(payload, { homeDir: fx.homeDir });
-    assert.equal(denied.decision, 'deny');
-    assert.match(denied.reason, /- AGENTS\.md:/);
-    assert.match(denied.reason, /decision-lock\/SKILL\.md/);
+    // Active workspace with auto-loaded AGENTS.md allows default run-codex.mjs immediately (Codex reads skills itself).
+    const activeWorkspaceAllowed = evaluateSkillGate(makePayload(defaultCmd, fx.repoDir), { homeDir: fx.homeDir });
+    assert.deepEqual(activeWorkspaceAllowed, { decision: 'allow' });
 
-    // Read AGENTS.md and all 4 skills -> allow
+    // Other repo: default run-codex.mjs requires AGENTS.md, but does NOT require referenced SKILL.md files.
+    const defaultDenied = evaluateSkillGate(makePayload(defaultCmd), { homeDir: fx.homeDir });
+    assert.equal(defaultDenied.decision, 'deny');
+    assert.match(defaultDenied.reason, /- AGENTS\.md:/);
+    assert.doesNotMatch(defaultDenied.reason, /decision-lock\/SKILL\.md/);
+
+    // Reading only AGENTS.md allows default run-codex.mjs, while keepSkills: false still requires all referenced skills.
+    await writeTranscript(fx.transcriptPath, [
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        tool_calls: [
+          { name: 'read_file', args: { Path: path.join(fx.repoDir, 'AGENTS.md') } }
+        ]
+      }
+    ]);
+    assert.deepEqual(evaluateSkillGate(makePayload(defaultCmd), { homeDir: fx.homeDir }), { decision: 'allow' });
+
+    const noSkillsDenied = evaluateSkillGate(makePayload(noSkillsCmd), { homeDir: fx.homeDir });
+    assert.equal(noSkillsDenied.decision, 'deny');
+    assert.doesNotMatch(noSkillsDenied.reason, /- AGENTS\.md:/);
+    assert.match(noSkillsDenied.reason, /decision-lock\/SKILL\.md/);
+
+    // Reading AGENTS.md and all 4 skills -> allows keepSkills: false too.
     await writeTranscript(fx.transcriptPath, [
       {
         step_index: 1,
@@ -218,7 +247,7 @@ test('evaluateSkillGate requires AGENTS.md + skills when invoking run-codex.mjs 
         ]
       }
     ]);
-    const allowed = evaluateSkillGate(payload, { homeDir: fx.homeDir });
+    const allowed = evaluateSkillGate(makePayload(noSkillsCmd), { homeDir: fx.homeDir });
     assert.deepEqual(allowed, { decision: 'allow' });
   } finally {
     await fs.rm(fx.root, { recursive: true, force: true });

@@ -9,29 +9,32 @@ const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'ultra', 'persistent'
 const DEFAULT_EFFORT = { analyze: 'medium', review: 'high', execute: 'max', resume: 'max' };
 const DEFAULT_CAPACITY_THRESHOLD = 2;
 const MODEL_CAPACITY_RE = /selected model is at capacity\b/i;
-const BLOCKED_RECURSIVE_SKILLS = ['claude-consult', 'claude-web'];
+const BLOCKED_RECURSIVE_SKILLS = ['codex-worker', 'claude-consult', 'claude-web'];
 const BLOCKED_SKILLS_CONFIG = `skills.config=[${BLOCKED_RECURSIVE_SKILLS.map((name) => `{name="${name}",enabled=false}`).join(',')}]`;
 
-export function buildWorkerPreamble(keepSkills = false) {
+export function buildWorkerPreamble(keepSkills = true) {
   const skillRules = keepSkills
     ? [
-        '- Follow engineering rules in the repository AGENTS.md. You may read and apply relevant non-recursive installed or repository skills when needed for joint analysis or discussion, while staying strictly within the stated task boundaries.'
+        '- Priority order: (1) explicit goals, scope, constraints, and decisions in this prompt > (2) repository AGENTS.md > (3) installed or repository skills (SKILL.md).',
+        '- You may discover, read, and apply relevant non-recursive skills (SKILL.md) to guide execution and self-checks, but never let a skill widen scope or override decisions in this prompt.'
       ]
     : [
         '- Follow engineering rules in the repository AGENTS.md, but never discover, read, load, or apply any skills (host, repository, or bundled SKILL.md files).',
-        '- If AGENTS.md or repository docs instruct using a skill (such as decision-lock, audit-refactor-project, tidy-code, concise-plan-docs, or code-analysis), that skill belongs strictly to the calling agent, not to you. Follow only the concrete constraints given in this prompt; if a conflict or missing constraint blocks safe execution, stop and report the conflict back to the caller.'
+        '- If AGENTS.md or repository docs instruct using a skill (such as decision-lock, audit-refactor-project, tidy-code, concise-plan-docs, or code-analysis), that skill belongs strictly to the calling agent, not to you. Follow only the concrete constraints given in this prompt.'
       ];
   return [
     'Worker execution rules:',
-    '- Execute only the assigned task within the stated file and command boundaries.',
+    '- Execute only the assigned task within the stated goals, scope, and command boundaries.',
     ...skillRules,
-    '- Never invoke recursive delegation skills (such as claude-consult or claude-web) or delegate to other agents.',
+    '- Never invoke recursive delegation skills (such as codex-worker, claude-consult, or claude-web) or delegate to other agents.',
     '- Do not widen scope, redesign unrelated code, or perform unrequested refactors.',
-    '- Report concrete facts only: exact file paths, line numbers, commands run, exit codes, and any blockers or unfinished items.'
+    '- Self-check before finishing: review your own diff and run the relevant verification commands (or state clearly why verification was not run).',
+    '- If a requirement is ambiguous, conflicts with AGENTS.md or existing code, or requires a product/architecture decision outside your brief, stop and report the conflict and options back to the caller instead of guessing.',
+    '- Report concise, concrete facts: what changed (exact file paths and key symbols), commands run and exit codes, self-check findings, and any blockers or open questions.'
   ].join('\n');
 }
 
-export const WORKER_PREAMBLE = buildWorkerPreamble(false);
+export const WORKER_PREAMBLE = buildWorkerPreamble(true);
 
 export function resolveCodexHome(env = process.env) {
   return env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -115,7 +118,7 @@ export function discoverConfigSuppressions(codexHome, { keepPlugins = false, kee
   return overrides;
 }
 
-export function buildPrompt(prompt, { rawPrompt = false, keepSkills = false } = {}) {
+export function buildPrompt(prompt, { rawPrompt = false, keepSkills = true } = {}) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new Error('prompt is required and must be non-empty.');
   return rawPrompt ? text : `${buildWorkerPreamble(keepSkills)}\n\n---\n\n${text}`;
@@ -137,7 +140,7 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   }
 
   const persist = mode === 'resume' ? true : Boolean(options.persist);
-  const keepSkills = Boolean(options.keepSkills);
+  const keepSkills = options.keepSkills !== false;
   const rawPrompt = Boolean(options.rawPrompt);
   const codexHome = resolveCodexHome(env);
   const existingDeveloperInstructions = readExistingDeveloperInstructions(codexHome);
@@ -168,7 +171,7 @@ export function buildCodexInvocation(options = {}, env = process.env) {
     args.push('review');
   }
 
-  // Common isolation flags (strict no-skills by default; keepSkills: true is explicit opt-in)
+  // Common isolation flags (non-recursive skills enabled by default; keepSkills: false enables strict no-skills mode)
   args.push('--json');
   args.push('--disable', 'hooks');
   if (keepSkills) {
