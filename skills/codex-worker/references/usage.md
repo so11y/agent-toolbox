@@ -1,6 +1,6 @@
 # Codex Worker Usage
 
-`scripts/run-codex.mjs` accepts one JSON object on `stdin` and writes one JSON summary object to `stdout`. It invokes the local `codex` CLI (`CODEX_BIN` overrides the executable name).
+`scripts/run-codex.mjs` accepts one JSON object on `stdin` and writes one JSON summary object to `stdout`. It invokes the local `codex` CLI (`CODEX_BIN` overrides the executable name; on Windows, if `codex` is not on `PATH`, it falls back to Codex Desktop's bundled `app/resources/codex.exe`).
 
 Run `node scripts/run-codex.mjs --protocol` from this skill for common access, progress and outcome rules. The wrapper resolves shared files from the repository through directory links.
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { parseTranscript } from '../../../shared/worker/result.mjs';
 import { normalizeRequest } from '../../../shared/worker/request.mjs';
 import { buildPrompt, buildWorkerPreamble } from '../../../shared/worker/prompt.mjs';
@@ -12,6 +13,53 @@ const BLOCKED_SKILLS_CONFIG = `skills.config=[${BLOCKED_RECURSIVE_SKILLS.map((na
 
 export function resolveCodexHome(env = process.env) {
   return env.CODEX_HOME || path.join(os.homedir(), '.codex');
+}
+
+function findWindowsDesktopCodex(windowsAppsDir, { queryAppx = true, env = process.env } = {}) {
+  if (windowsAppsDir && fs.existsSync(windowsAppsDir)) {
+    try {
+      const entries = fs.readdirSync(windowsAppsDir, { withFileTypes: true });
+      const candidates = entries
+        .filter(entry => entry.isDirectory() && /^OpenAI\.Codex_/i.test(entry.name))
+        .map(entry => entry.name)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const name of candidates) {
+        const exe = path.join(windowsAppsDir, name, 'app', 'resources', 'codex.exe');
+        if (fs.existsSync(exe)) return exe;
+      }
+    } catch {
+      // C:\Program Files\WindowsApps denies directory listing to standard users; fall through to Appx query.
+    }
+  }
+  if (!queryAppx) return null;
+  const probe = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', "(Get-AppxPackage -Name 'OpenAI.Codex').InstallLocation"],
+    { env, windowsHide: true, encoding: 'utf8' }
+  );
+  if (probe.status !== 0 || !probe.stdout) return null;
+  const locations = probe.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const dir of locations) {
+    const exe = path.join(dir, 'app', 'resources', 'codex.exe');
+    if (fs.existsSync(exe)) return exe;
+  }
+  return null;
+}
+
+export function resolveCodexBin(env = process.env, {
+  platform = process.platform,
+  windowsAppsDir = path.join(env.ProgramFiles || 'C:\\Program Files', 'WindowsApps'),
+  checkPath = true,
+  queryAppx = true
+} = {}) {
+  if (env.CODEX_BIN) return env.CODEX_BIN;
+  if (platform !== 'win32') return 'codex';
+  if (checkPath) {
+    const probe = spawnSync('where.exe', ['codex'], { env, windowsHide: true, stdio: 'ignore' });
+    if (probe.status === 0) return 'codex';
+  }
+  return findWindowsDesktopCodex(windowsAppsDir, { queryAppx, env }) || 'codex';
 }
 
 export function readExistingDeveloperInstructions(codexHome) {
@@ -175,7 +223,7 @@ export function buildCodexInvocation(options = {}, env = process.env) {
   if (stdinPrompt !== null) args.push('-');
 
   return {
-    command: env.CODEX_BIN || 'codex',
+    command: resolveCodexBin(env),
     args,
     cwd,
     mode,

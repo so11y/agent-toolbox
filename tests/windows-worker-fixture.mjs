@@ -31,7 +31,9 @@ export function workerFixture(t, cli) {
   t.after(async () => {
     for (const w of children) if (w.child.exitCode === null && !w.child.signalCode) w.child.kill();
     await Promise.all(children.map(w => w.closed));
-    if (path.dirname(root) === path.resolve(os.tmpdir())) fs.rmSync(root, { recursive: true, force: true });
+    if (path.dirname(root) === path.resolve(os.tmpdir())) {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
   });
 
   // A real Windows executable exercises the CLI's normal spawn path, including

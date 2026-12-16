@@ -9,6 +9,7 @@ import {
   discoverConfigSuppressions,
   parseJsonlOutput,
   readExistingDeveloperInstructions,
+  resolveCodexBin,
   runCodex
 } from '../scripts/run-codex.mjs';
 
@@ -236,6 +237,26 @@ test('runCodex aborts immediately on repeated model-at-capacity errors and ignor
     assert.equal(res.sessionId, 'tid-cap');
     assert.ok(elapsed < 10000, `Expected immediate abort, took ${elapsed} ms`);
     assert.ok(res.errors.some(e => /model-at-capacity/i.test(e)));
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('resolveCodexBin respects CODEX_BIN and falls back to latest Windows Codex Desktop binary', async () => {
+  assert.equal(resolveCodexBin({ CODEX_BIN: '/custom/codex' }, { platform: 'win32', checkPath: false }), '/custom/codex');
+  assert.equal(resolveCodexBin({}, { platform: 'linux', checkPath: false }), 'codex');
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-worker-bin-'));
+  try {
+    const older = path.join(tmp, 'OpenAI.Codex_26.1000.1.0_x64__abc', 'app', 'resources');
+    const newer = path.join(tmp, 'OpenAI.Codex_26.1120.6357.0_x64__abc', 'app', 'resources');
+    await fs.mkdir(older, { recursive: true });
+    await fs.mkdir(newer, { recursive: true });
+    await fs.writeFile(path.join(older, 'codex.exe'), '');
+    await fs.writeFile(path.join(newer, 'codex.exe'), '');
+
+    const resolved = resolveCodexBin({}, { platform: 'win32', windowsAppsDir: tmp, checkPath: false, queryAppx: false });
+    assert.equal(resolved, path.join(newer, 'codex.exe'));
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
