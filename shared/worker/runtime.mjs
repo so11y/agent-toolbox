@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { acquireSlot, rememberSession } from './state.mjs';
 import { createTranscript, summarize } from './result.mjs';
+import { withWindowsSystemProxy } from './windows-proxy.mjs';
 
 export function killProcessTree(child) {
   if (!child || child.pid == null || child.exitCode != null || child.signalCode != null) return;
@@ -17,11 +18,20 @@ export function killProcessTree(child) {
   }
 }
 
-export async function runWorker(adapter, options = {}, env = process.env, { spawnFn = spawn, bindTurn } = {}) {
-  const invocation = adapter.build(options, env);
+export async function runWorker(adapter, options = {}, env = process.env, { spawnFn = spawn, systemProxy, bindTurn } = {}) {
+  const { env: proxyEnv, proxy: resolvedProxy } = withWindowsSystemProxy(env, {
+    enabled: options.useSystemProxy !== false,
+    platform: options.platform || process.platform,
+    systemProxy
+  });
+  const built = adapter.build(options, proxyEnv, { proxyResolved: true });
+  const proxy = built.proxy ?? resolvedProxy;
+  const invocation = { ...built, proxy, env: built.env ?? proxyEnv };
   const { command, args, cwd, mode, effort, readOnly, persist, settings, stdinPrompt } = invocation;
   if (options.dryRun) {
-    return { ok: true, dryRun: true, mode, effort, readOnly, cwd, command, args,
+    return { ok: true, dryRun: true, mode, effort,
+      ...(proxy ? { proxy } : {}),
+      readOnly, cwd, command, args,
       ...(persist !== undefined ? { persisted: persist } : {}),
       ...(settings ? { settings } : {}), stdinPrompt };
   }
@@ -33,7 +43,7 @@ export async function runWorker(adapter, options = {}, env = process.env, { spaw
     // An explicit downgrade must survive a failed or interrupted continuation.
     if (invocation.sessionId && readOnly) rememberSession(adapter.provider, invocation, invocation.sessionId);
     turn?.check();
-    const result = await execute(adapter, invocation, env, spawnFn, options.progress);
+    const result = await execute(adapter, invocation, proxyEnv, spawnFn, options.progress);
     turn?.check();
     if (result.ok) rememberSession(adapter.provider, invocation, result.sessionId);
     return result;
@@ -46,7 +56,7 @@ export async function runWorker(adapter, options = {}, env = process.env, { spaw
 function execute(adapter, invocation, env, spawnFn, progress) {
   const started = Date.now();
   const child = spawnFn(invocation.command, invocation.args, {
-    cwd: invocation.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+    cwd: invocation.cwd, env: invocation.env ?? env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
   });
   return new Promise(resolve => {
     const transcript = createTranscript(adapter.consume);

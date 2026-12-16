@@ -225,6 +225,22 @@ test('Windows SDK Git trusts only the verified root, preserving existing process
   assert.equal(fs.readFileSync(global, 'utf8'), '[fixture]\n  source = file\n');
   assert.throws(() => sdkOptions(cwd + '/*', parent), /Invalid Git root/);
   assert.throws(() => sdkOptions(cwd, { GIT_CONFIG_COUNT: 'bad' }), /Invalid GIT_CONFIG_COUNT/);
+
+  const staleProxy = { ...parent, http_proxy: 'http://127.0.0.1:44015', all_proxy: 'socks5h://127.0.0.1:44015' };
+  const { env: proxied } = sdkOptions(undefined, staleProxy, {
+    platform: 'win32',
+    systemProxy: { http: 'http://127.0.0.1:7897', https: 'http://127.0.0.1:7897' }
+  });
+  assert.equal(proxied.HTTPS_PROXY, 'http://127.0.0.1:7897');
+  assert.equal(proxied.HTTP_PROXY, 'http://127.0.0.1:7897');
+  assert.equal(proxied.all_proxy, undefined);
+  assert.equal(staleProxy.all_proxy, 'socks5h://127.0.0.1:44015');
+  const { env: passthrough } = sdkOptions(undefined, staleProxy, {
+    enabled: false,
+    platform: 'win32',
+    systemProxy: { http: 'http://127.0.0.1:7897', https: 'http://127.0.0.1:7897' }
+  });
+  assert.equal(passthrough.all_proxy, 'socks5h://127.0.0.1:44015');
 });
 
 test('authorization, baseline drift, dirty user paths, exclusions and unapproved planning stop before writing', async t => {

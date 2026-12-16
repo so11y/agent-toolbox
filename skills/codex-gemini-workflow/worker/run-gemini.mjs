@@ -9,7 +9,7 @@ import { spawnAgy } from './spawn-agy.mjs';
 export * from '../../../shared/worker/prompt.mjs';
 export * from './gemini-adapter.mjs';
 
-export async function runGemini(options, env, { spawnFn = spawnAgy, bindTurn } = {}) {
+export async function runGemini(options, env, { spawnFn = spawnAgy, bindTurn, systemProxy } = {}) {
   if (['sdk', 'agy'].includes(process.env.CODEX_GEMINI_CHILD)) throw new Error('Workflow children cannot delegate.');
   if (!options.dryRun && spawnFn === spawnAgy && !isMainEntry(import.meta.url)) {
     throw new Error('Internal Worker only. Use @gemini in Codex App.');
@@ -19,7 +19,7 @@ export async function runGemini(options, env, { spawnFn = spawnAgy, bindTurn } =
     consume: (result, event) => geminiAdapter.consume(result, event, data =>
       process.stderr.write(JSON.stringify({ provider: 'gemini', ...data }) + '\n'), options.cwd, options.addDir)
   } : geminiAdapter;
-  return runWorker(adapter, options, env, { spawnFn, bindTurn });
+  return runWorker(adapter, options, env, { spawnFn, bindTurn, systemProxy });
 }
 
 function validateRequest(options) {

@@ -44,7 +44,7 @@ export function parseTranscript(consume, stdout) {
 
 // "ok" describes the CLI exchange. Only the lead can accept the underlying work.
 export function summarize(invocation, parsed, { exitCode, durationMs, stderr, error, hits, aborted, live = false }) {
-  const { mode, effort, readOnly, persist } = invocation;
+  const { mode, effort, proxy, readOnly, persist } = invocation;
   const { status, sessionId, lastMessage, usage, structuredOutput, numTurns, deniedActions } = parsed;
   const errors = [...parsed.errors];
   if (error) errors.push(error.message);
@@ -59,7 +59,9 @@ export function summarize(invocation, parsed, { exitCode, durationMs, stderr, er
   if (outcome === 'incomplete') errors.push('Missing completion event or usable worker output.');
   return {
     ok: outcome === 'completed' || outcome === 'needs_review',
-    outcome, mode, effort, readOnly, ...(!live && { exitCode: exitCode ?? 1 }),
+    outcome, mode, effort,
+    ...(proxy ? { proxy } : {}),
+    readOnly, ...(!live && { exitCode: exitCode ?? 1 }),
     ...(status ? { status } : {}),
     ...(aborted ? { abortedReason: 'model_at_capacity' } : {}),
     ...(hits ? { capacityErrorCount: hits } : {}),

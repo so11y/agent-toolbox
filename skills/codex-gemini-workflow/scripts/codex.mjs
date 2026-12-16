@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { withWindowsSystemProxy } from '../../../shared/worker/windows-proxy.mjs';
 import { planSchema, reviewSchema, outputSchema, parseOutput } from './contracts.mjs';
 import { tokens } from './events.mjs';
 import { commandOperation, failureCause, trackRetries } from './activity.mjs';
@@ -7,9 +8,10 @@ import { createProbe } from './retrieval-probe.mjs';
 
 // Only called with the canonical root matched by baseline or resume checks.
 // Git's process-scoped config also covers commands started in a subdirectory.
-export function sdkOptions(root, parent = process.env) {
+export function sdkOptions(root, parent = process.env, proxyOptions) {
   const config = { features: { multi_agent: false } };
-  const env = { ...parent, CODEX_GEMINI_CHILD: 'sdk' };
+  const { env: proxyEnv } = withWindowsSystemProxy(parent, proxyOptions);
+  const env = { ...proxyEnv, CODEX_GEMINI_CHILD: 'sdk' };
   // Canonicalize these Windows keys before appending, so mixed-case names
   // cannot shadow the added pair. Leave inherited values out of CLI arguments.
   for (const name of Object.keys(env)) {

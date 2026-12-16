@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isMainEntry } from '../../../shared/worker/cli.mjs';
 import { createTranscript, summarize } from '../../../shared/worker/result.mjs';
 import { acquireSlot, rememberSession, sessionReadOnly } from '../../../shared/worker/state.mjs';
+import { withWindowsSystemProxy } from '../../../shared/worker/windows-proxy.mjs';
 import { bindCodexTurn } from '../scripts/codex-turn.mjs';
 import { buildGeminiInvocation, geminiAdapter } from './gemini-adapter.mjs';
 import { spawnAgy } from './spawn-agy.mjs';
@@ -25,7 +26,8 @@ function turnUsage(current, previous) {
 export function serveTask(validateRequest) {
   if (!isMainEntry(new URL('./run-gemini.mjs', import.meta.url).href) ||
       process.env.CODEX_GEMINI_CHILD !== 'worker' || !process.send) throw new Error('Internal Worker only.');
-  const env = { ...process.env, CODEX_GEMINI_CHILD: 'agy' };
+  const { env: proxyEnv } = withWindowsSystemProxy(process.env);
+  const env = { ...proxyEnv, CODEX_GEMINI_CHILD: 'agy' };
   let binding, child, settings, session, active, round, usage, lastTurn;
   let closing = false, stopped = false, reusable = false;
 

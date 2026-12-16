@@ -26,6 +26,7 @@ const { runCodex } = await import('../skills/codex-worker/scripts/run-codex.mjs'
 const { runGemini } = await import('../skills/codex-gemini-workflow/worker/run-gemini.mjs');
 const { acquireSlot } = await import('../shared/worker/state.mjs');
 const { buildWorkerPreamble } = await import('../shared/worker/prompt.mjs');
+const { parseWindowsProxyServer, withWindowsSystemProxy } = await import('../shared/worker/windows-proxy.mjs');
 const env = { ...process.env, CODEX_HOME: fixture };
 const common = { cwd: fixture, prompt: 'Check behavior.' };
 
@@ -184,7 +185,60 @@ for (const [name, run] of [['codex', runCodex], ['gemini', runGemini]]) {
     a.release();
     b.release();
   });
+
+  test(name + ' propagates Windows system proxy to child env and respects useSystemProxy: false', async () => {
+    const staleEnv = {
+      ...env,
+      http_proxy: 'http://127.0.0.1:44015',
+      https_proxy: 'http://127.0.0.1:44015',
+      all_proxy: 'socks5h://127.0.0.1:44015'
+    };
+    const injectedProxy = { http: 'http://127.0.0.1:7897', https: 'http://127.0.0.1:7897' };
+    const seenEnvs = [];
+    const captureSpawn = {
+      systemProxy: injectedProxy,
+      spawnFn(_cmd, _args, spawnOpts) {
+        seenEnvs.push(spawnOpts.env);
+        return success.spawnFn();
+      }
+    };
+
+    const withProxy = await run({ ...common, platform: 'win32' }, staleEnv, captureSpawn);
+    assert.equal(withProxy.ok, true);
+    assert.equal(withProxy.proxy, 'http://127.0.0.1:7897');
+    assert.equal(seenEnvs[0].HTTPS_PROXY, 'http://127.0.0.1:7897');
+    assert.equal(seenEnvs[0].all_proxy, undefined);
+
+    const withoutProxy = await run({ ...common, platform: 'win32', useSystemProxy: false }, staleEnv, captureSpawn);
+    assert.equal(withoutProxy.ok, true);
+    assert.equal(withoutProxy.proxy, undefined);
+    assert.equal(seenEnvs[1].https_proxy, 'http://127.0.0.1:44015');
+    assert.equal(seenEnvs[1].all_proxy, 'socks5h://127.0.0.1:44015');
+  });
 }
+
+test('parseWindowsProxyServer and withWindowsSystemProxy handle single, per-protocol and SOCKS proxies', () => {
+  assert.deepEqual(parseWindowsProxyServer('127.0.0.1:7897'), {
+    http: 'http://127.0.0.1:7897',
+    https: 'http://127.0.0.1:7897'
+  });
+  assert.deepEqual(parseWindowsProxyServer('http=127.0.0.1:7890;https=127.0.0.1:7891'), {
+    http: 'http://127.0.0.1:7890',
+    https: 'http://127.0.0.1:7891'
+  });
+  assert.deepEqual(parseWindowsProxyServer('socks=127.0.0.1:1080'), {
+    http: 'socks5h://127.0.0.1:1080',
+    https: 'socks5h://127.0.0.1:1080'
+  });
+  const base = { all_proxy: 'socks5h://127.0.0.1:44015', no_proxy: 'localhost' };
+  const disabled = withWindowsSystemProxy(base, {
+    enabled: false,
+    platform: 'win32',
+    systemProxy: { http: 'http://127.0.0.1:7897', https: 'http://127.0.0.1:7897' }
+  });
+  assert.equal(disabled.env, base);
+  assert.equal(disabled.proxy, null);
+});
 
 test('an ephemeral Codex run never records writable access', async () => {
   const sessionId = 'temporary';
