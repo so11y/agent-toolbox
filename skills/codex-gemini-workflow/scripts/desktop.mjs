@@ -40,6 +40,7 @@ export function summary(result) {
   if (questions?.length) output.questions = questions;
   if (changedFiles?.length) output.changedFiles = changedFiles;
   if (checks?.length) output.checks = checks;
+  if (result.skillReads?.length) output.skillReads = result.skillReads;
   if (result.observedChecks && (status !== 'completed' || result.testReportGap)) output.observedChecks = result.observedChecks;
   if (result.testReportGap) output.testReportGap = result.testReportGap;
   if (unresolved?.length && !(reason === 'decision_required' && questions?.length)) {
@@ -144,7 +145,8 @@ export function observe(child, card) {
         result = { status: 'cancelled', reason: 'user_interrupt', abortedReason: 'user_interrupt',
           workflowId: result.workflowId, stage: result.stage, roundsUsed: result.roundsUsed, changedFiles: result.changedFiles,
           durationMs: result.durationMs, metrics: result.metrics, usage: result.usage,
-          checks: result.checks, observedChecks: result.observedChecks, testReportGap: result.testReportGap };
+          checks: result.checks, observedChecks: result.observedChecks, testReportGap: result.testReportGap,
+          skillReads: result.skillReads };
       }
       resolve({ code, result });
     }

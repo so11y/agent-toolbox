@@ -44,7 +44,7 @@ export function serveTask(validateRequest) {
     const error = geminiAdapter.consume(result, event, data => {
       if (active.probe) data.retrieval = active.probe(data, event.step_update);
       send({ type: 'activity', ...data });
-    }, active.invocation.cwd, active.invocation.addDir, active.invocation.checkCommands);
+    }, active.invocation.cwd, active.invocation.addDir, active.invocation.checkCommands, active.invocation.skillFiles);
     active.complete = result.completed;
     return error;
   }

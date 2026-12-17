@@ -69,6 +69,9 @@ export async function runWorkflow(input, options = {}) {
       }
     }
     if (!state.report) result.checks = recoverChecks(runtime.received);
+    if (runtime.skillReads?.length) {
+      result.skillReads = runtime.skillReads.map(({ name, status }) => ({ name, status }));
+    }
     // Preserve observed exits even when the report is missing or disagrees.
     const observed = [...(runtime.testSteps ?? [])].sort(([a], [b]) => a - b)
       .flatMap(([, row]) => row.gate == null ? [] : [{

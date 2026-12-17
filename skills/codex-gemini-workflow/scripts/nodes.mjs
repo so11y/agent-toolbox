@@ -1,4 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
+import path from 'node:path';
 import { interrupt } from '@langchain/langgraph';
 import { beginWrite, reserveWorkspace } from './checkpoints.mjs';
 import { activityData, counters, stageMetrics, tokens } from './events.mjs';
@@ -69,6 +70,14 @@ export function createNodes(runtime) {
         const data = {};
         const activity = value => {
           if (config.signal.aborted) return;
+          if (value.tool === 'read' && Number.isSafeInteger(value.skillIndex) && Number.isSafeInteger(value.step) &&
+              ['completed', 'failed'].includes(value.status)) {
+            const skill = runtime.skillReads?.[value.skillIndex];
+            if (skill) {
+              skill.steps.set(value.step, value.status);
+              skill.status = [...skill.steps.values()].includes('completed') ? 'observed' : 'failed';
+            }
+          }
           if (value.tool === 'test' && Number.isSafeInteger(value.step) &&
               ['completed', 'failed'].includes(value.status)) {
             const gate = Number.isSafeInteger(value.gate) && value.gate >= 0 &&
@@ -142,6 +151,9 @@ export function createNodes(runtime) {
         if (conflicts.length) return { changedFiles, ...stop('blocked', 'scope_conflict', conflicts) };
       }
       const request = workerRequest(task, sessionId, state.changedFiles, state.message);
+      runtime.skillReads = request.skillFiles?.map(file => ({
+        name: path.basename(path.dirname(file)), status: 'unverified', steps: new Map()
+      }));
       const round = roundsUsed + 1;
       emit('stage_started', stage, round, { action: request.mode, readOnly: request.readOnly }, 'gemini');
       // Let pending IPC cancellation run after synchronous Git and skill discovery.
@@ -190,8 +202,14 @@ export function createNodes(runtime) {
       }
       if (report.status === 'blocked') return { ...update, ...stop('blocked', 'decision_required', report.questions) };
       if (report.status === 'failed') return { ...update, ...stop('failed', 'gemini_failed') };
-      if (task.action === 'plan') return { ...update, ...stop('planned', 'app_brief_required') };
       if (gaps.length) return { ...update, ...stop('failed', 'checks_not_passed', gaps) };
+      const unverified = runtime.skillReads?.filter(skill =>
+        task.requiredSkills?.includes(skill.name) && skill.status !== 'observed');
+      if (unverified?.length) {
+        return { ...update, ...stop('needs_review', 'skill_read_unverified',
+          unverified.map(skill => skill.name + ': ' + skill.status)) };
+      }
+      if (task.action === 'plan') return { ...update, ...stop('planned', 'app_brief_required') };
       return { ...update, ...stop('completed', 'gemini_completed') };
     })
   };

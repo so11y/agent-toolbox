@@ -170,7 +170,7 @@ export function buildGeminiInvocation(options = {}, env = process.env) {
   return {
     command: env.AGY_BIN || 'agy',
     args,
-    cwd, addDir: options.addDir, checkCommands: options.checkCommands,
+    cwd, addDir: options.addDir, checkCommands: options.checkCommands, skillFiles: options.skillFiles,
     mode,
     effort,
     readOnly,
@@ -182,7 +182,7 @@ export function buildGeminiInvocation(options = {}, env = process.env) {
 }
 
 const toolSteps = new WeakMap();
-function consume(result, event, report, cwd, addDir, checkCommands) {
+function consume(result, event, report, cwd, addDir, checkCommands, skillFiles) {
   result.deniedActions ??= [];
   result.status ??= null;
   result.numTurns ??= null;
@@ -194,12 +194,12 @@ function consume(result, event, report, cwd, addDir, checkCommands) {
         Number.isSafeInteger(step.step_index) && step.step_index >= 0) {
       if (!toolSteps.has(result)) toolSteps.set(result, { calls: new Map(), failures: new Set(), retry: trackRetries() });
       const { calls, failures, retry } = toolSteps.get(result);
-      const current = toolActivity(step, cwd, retry, addDir, checkCommands);
+      const current = toolActivity(step, cwd, retry, addDir, checkCommands, skillFiles);
       const previous = calls.get(step.step_index);
       if (current.tool === 'other' && previous) current.tool = previous.tool;
       if (current.tool === 'command' && ['test', 'search'].includes(previous?.tool)) current.tool = previous.tool;
       if (current.operation === 'search' && previous?.operation) current.operation = previous.operation;
-      for (const key of ['file', 'operation', 'focus', 'plan', 'planTotal', 'planDone', 'gate', 'exitCode', 'matches', 'cause']) {
+      for (const key of ['file', 'operation', 'focus', 'plan', 'planTotal', 'planDone', 'gate', 'exitCode', 'matches', 'cause', 'skillIndex']) {
         if (previous?.[key] != null) current[key] ??= previous[key];
       }
       if (current.status === 'failed') failures.add(step.step_index);
@@ -208,7 +208,7 @@ function consume(result, event, report, cwd, addDir, checkCommands) {
       if (current.gate != null) current.tool = 'test';
       if (finished && current.status !== 'failed') current.status = previous.status;
       const changed = !previous || (!finished && Object.keys(current).some(key => current[key] !== previous[key])) ||
-        current.gate !== previous.gate || current.exitCode !== previous.exitCode ||
+        current.gate !== previous.gate || current.exitCode !== previous.exitCode || current.skillIndex !== previous.skillIndex ||
         (current.status === 'failed' && previous.status !== 'failed');
       if (changed) calls.set(step.step_index, current);
       result.toolCalls = calls.size;

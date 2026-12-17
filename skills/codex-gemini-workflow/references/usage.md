@@ -24,6 +24,19 @@ const task = { mode: "delegate", action: "review", cwd,
 // 简单分析可用 { mode: "delegate", action: "analyze", cwd, goal: "定位 CLI 入口", effort: "low" }
 ```
 
+### 指定技能
+
+例如用户要求 `@gemini` 按 `$tidy-code` 分析代码，App 在首次派发时提取明确点名的非委派技能：
+
+```js
+const task = { mode: "delegate", action: "analyze", cwd,
+  goal: "检查会话列表中重复的事件绑定", requiredSkills: ["tidy-code"] }
+```
+
+`requiredSkills` 仅接受已安装的技能名，不传 `$` 前缀、目录或文件路径。工作流按项目、已配置的技能目录解析，和适用的 `AGENTS.md` 引用合并去重。找不到指定技能或指定委派入口时不启动 Gemini。只读任务从项目根查找，规划与执行还检查授权路径。工作流把解析后的 `SKILL.md` 绝对路径和读取要求交给 Gemini，不添加写入目录、不关闭沙箱。原样保留字段用于续接和规划转执行。
+
+每轮摘要的 `skillReads` 仅列出名称和状态。只有本轮 `read_file` 或 `view_file` 成功读取匹配路径时才记为 `observed`；读失败为 `failed`，没有可核实的终态为 `unverified`。仅凭搜索、大纲、命令行或模型声明不算读取。它不证明已读全文或遵守了规则。显式指定的技能未确认时，原可完成的任务改为 `needs_review / skill_read_unverified`，保留现有修改，不自动重试。仅由项目规则发现的技能也报告读取状态，但不新增结果门禁。
+
 ### 直接执行与全权委托
 
 所有实现任务和联合规划都要求用户已授权实现，提供 Git 基线及至少一处允许写入的路径。`decisions`、`excludedPaths`、`acceptance` 缺省为空数组。`acceptance` 描述交付效果，只有执行请求的 `checks` 设置测试门禁。默认不测试。

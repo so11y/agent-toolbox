@@ -72,6 +72,39 @@ test('project skill discovery includes rules for planned subdirectories without 
   assert.equal(request.addDir, undefined);
 });
 
+test('named skills reach all briefs without granting new workspaces or permitting delegation', async t => {
+  const { cwd, task, write } = project(t);
+  const file = '.agents/skills/fixture-skill/SKILL.md';
+  fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+  write(file, 'PRIVATE SKILL TEXT');
+  const requiredSkills = ['fixture-skill', 'fixture-skill'];
+  const read = { cwd, goal: 'Inspect', mode: 'delegate', action: 'analyze', requiredSkills };
+  const { checks, ...scope } = task;
+  for (const input of [read, { ...read, action: 'review' }, { ...scope, action: 'plan', requiredSkills },
+    { ...task, requiredSkills }, { ...task, mode: 'delegate', requiredSkills }]) {
+    const request = workerRequest(parseRequest(input).task);
+    const context = JSON.parse(request.prompt.split('\n').at(-1));
+    assert.deepEqual(context.skills, [path.join(cwd, file).replaceAll('\\', '/')]);
+    assert.deepEqual(request.skillFiles, context.skills);
+    assert.match(request.prompt, /SKILL.md with read_file/);
+    assert.doesNotMatch(request.prompt, /PRIVATE SKILL TEXT/);
+    assert.equal(request.addDir, undefined);
+  }
+  const deps = mockGemini();
+  for (const name of ['unknown-fixture', '../other', 'codex-gemini-workflow']) {
+    const result = await runWorkflow({ ...read, requiredSkills: [name] }, deps);
+    assert.equal(result.status, 'failed');
+  }
+  assert.equal(deps.calls.length, 0);
+  write('AGENTS.md', 'Use `fixture-skill`.');
+  const omitted = await runWorkflow(read, deps);
+  assert.equal(omitted.reason, 'skill_read_unverified');
+  assert.deepEqual(omitted.skillReads, [{ name: 'fixture-skill', status: 'unverified' }]);
+  const resume = { ...omitted.continuation, message: 'continue' };
+  assert.equal((await runWorkflow({ ...read, requiredSkills: [], resume }, deps)).reason, 'stale_continuation');
+  assert.equal(deps.calls.length, 1);
+});
+
 test('shared AGENTS text is read once per request but same-name skills still resolve locally', t => {
   const { task, cwd, write } = project(t);
   const paths = ['src/a', 'src/b'];

@@ -4,6 +4,7 @@ import { validScopes } from './workspace.mjs';
 
 const text = z.string().refine(value => Boolean(value.trim()));
 export const strings = z.array(text);
+const requiredSkills = z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)).optional();
 export const session = text.refine(id => !/^-|\s/.test(id));
 const checkSchema = z.strictObject({ command: text, exitCode: z.int() });
 export const reportSchema = z.strictObject({
@@ -35,13 +36,13 @@ const downstream = z.strictObject({ cwd: text, allowedPaths: strings.min(1), exc
 // A plan is a read-only phase of an already authorized implementation.
 // Its immutable scope is also the common part of the final App brief.
 const scope = z.strictObject({
-  authorized: z.literal(true), cwd: text, goal: text, decisions: strings.default([]),
+  authorized: z.literal(true), cwd: text, goal: text, requiredSkills, decisions: strings.default([]),
   allowedPaths: strings, excludedPaths: strings.default([]), acceptance: strings.default([]),
   baseline, additionalWorkspaces: z.array(downstream).min(1).optional()
 });
 const implementation = scope.extend({ action: z.literal('execute'), checks: strings.default([]) });
 const readTask = z.strictObject({
-  mode: z.literal('delegate'), action: z.literal('analyze'), cwd: text, goal: text
+  mode: z.literal('delegate'), action: z.literal('analyze'), cwd: text, goal: text, requiredSkills
 });
 const ref = text.refine(value => !/^-|[\s\x00-\x1f]/.test(value));
 const reviewTarget = z.strictObject({

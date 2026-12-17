@@ -17,7 +17,7 @@ export async function runGemini(options, env, { spawnFn = spawnAgy, bindTurn } =
   const adapter = options.progress && options.workflowMode === 'delegate' ? {
     ...geminiAdapter,
     consume: (result, event) => geminiAdapter.consume(result, event, data =>
-      process.stderr.write(JSON.stringify({ provider: 'gemini', ...data }) + '\n'), options.cwd, options.addDir, options.checkCommands)
+      process.stderr.write(JSON.stringify({ provider: 'gemini', ...data }) + '\n'), options.cwd, options.addDir, options.checkCommands, options.skillFiles)
   } : geminiAdapter;
   return runWorker(adapter, options, env, { spawnFn, bindTurn });
 }

@@ -70,6 +70,20 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (FAULT === 'broken') { console.log('{incomplete'); continue; }
   if (FAULT === 'busy') continue;
   if (seq === 1) send({ event: 'init', conversation_id: SESSION });
+  if (process.env.SKILL_TEST) {
+    const { skills } = JSON.parse(prompt.split('\n').at(-1));
+    assert.equal(skills.length, 2);
+    const read = (step_index, name, Path, state) => {
+      send({ event: 'step_update', step_update: { step_index, state: 'ACTIVE',
+        tool_info: { name, parameters: JSON.stringify({ Path }) } } });
+      send({ event: 'step_update', step_update: { step_index, state } });
+    };
+    read(11, 'read_file', skills[0], 'DONE');
+    read(12, 'view_file_outline', skills[1], 'DONE');
+    read(13, 'read_file', 'unrelated/SKILL.md', 'DONE');
+    if (process.env.SKILL_TEST !== 'missing') read(14, 'view_file', skills[1], 'FAILED');
+    if (process.env.SKILL_TEST === 'retry') read(15, 'view_file', skills[1], 'DONE');
+  }
   if (process.env.RETRIEVAL_TEST) {
     assert.doesNotMatch(prompt, /retrievalKey|targetId/);
     for (const step_index of [2, 3]) {

@@ -93,6 +93,30 @@ function fixture(t) {
   return { cwd, thread, start, begin, records, task, progress, get stats() { return stats; }, env: { ...process.env, ...env } };
 }
 
+test('skill evidence survives both transports, ignores outlines and resets on resume', windows, async t => {
+  const { cwd, task, start } = fixture(t);
+  const requiredSkills = ['first-skill', 'second-skill'];
+  for (const name of requiredSkills) {
+    const dir = path.join(cwd, '.agents', 'skills', name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), 'fixture');
+  }
+  const read = { cwd, mode: 'delegate', action: 'analyze', goal: 'Inspect', requiredSkills };
+  const first = await start(read, { SKILL_TEST: 'missing' });
+  assert.equal(first.reason, 'skill_read_unverified');
+  assert.deepEqual(summary(first).skillReads, [
+    { name: 'first-skill', status: 'observed' }, { name: 'second-skill', status: 'unverified' }
+  ]);
+  const next = await start({ ...read, action: 'resume', resume: { ...first.continuation, ...reply } },
+    { SKILL_TEST: 'retry' });
+  assert.equal(next.status, 'completed');
+  assert.deepEqual(summary(next).skillReads.map(item => item.status), ['observed', 'observed']);
+  const plan = await start({ ...planFor(task), requiredSkills, baseline: snapshot(cwd) }, { SKILL_TEST: 'failure' });
+  assert.equal(plan.status, 'needs_review');
+  assert.equal(plan.skillReads[1].status, 'failed');
+  assert.ok(!JSON.stringify(summary(plan)).includes('SKILL.md'));
+});
+
 async function terminal(t, fx, extra = {}) {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/desktop.mjs', import.meta.url)), '--terminal'], {
     cwd: fx.cwd, env: { ...fx.env, ...extra }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']

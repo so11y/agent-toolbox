@@ -1,10 +1,14 @@
 import path from 'node:path';
+import { canonicalizePath } from '../../../hooks/skill-gate.mjs';
 import { commandOperation, failureCause, planTitle, searchFocus, sourceName } from '../scripts/activity.mjs';
 
 // Only inspect known fields. Neither shell arguments nor tool output leave the Worker.
-function filename(parameters, cwd, addDir = []) {
-  const file = parameters?.Path ?? parameters?.TargetFile ?? parameters?.AbsolutePath ??
+function fileParameter(parameters) {
+  return parameters?.Path ?? parameters?.TargetFile ?? parameters?.AbsolutePath ??
     parameters?.FilePath ?? parameters?.File ?? parameters?.path ?? parameters?.file_path ?? parameters?.SearchPath;
+}
+
+function filename(file, cwd, addDir = []) {
   if (typeof file !== 'string' || !file || !cwd) return;
   const target = path.resolve(cwd, file);
   if (![cwd, ...addDir].some(dir => {
@@ -55,7 +59,7 @@ function planUpdate(params) {
   return summary;
 }
 
-export function toolActivity(step, cwd, retry, addDir, checkCommands) {
+export function toolActivity(step, cwd, retry, addDir, checkCommands, skillFiles) {
   const info = step.tool_info;
   let params = info?.parameters;
   if (typeof params === 'string') {
@@ -99,7 +103,14 @@ export function toolActivity(step, cwd, retry, addDir, checkCommands) {
     case 'update_steps': case 'update_plan': tool = 'steps'; Object.assign(data, planUpdate(params)); break;
     default: tool = 'other';
   }
-  if (['read', 'edit', 'search'].includes(tool)) data.file = filename(params, cwd, addDir);
+  const file = fileParameter(params);
+  if (['read', 'edit', 'search'].includes(tool)) data.file = filename(file, cwd, addDir);
+  if (skillFiles?.length && ['read_file', 'view_file'].includes(name) &&
+      typeof file === 'string' && path.basename(file).toLowerCase() === 'skill.md') {
+    const target = canonicalizePath(file, cwd);
+    const index = skillFiles.findIndex(skill => canonicalizePath(skill) === target);
+    if (index >= 0) data.skillIndex = index;
+  }
   if ((tool === 'read' && data.file) || (tool === 'search' && name !== 'run_command' && params && Object.keys(params).length)) {
     key = JSON.stringify([name, params]);
   }

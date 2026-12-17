@@ -36,6 +36,7 @@ export function describeTool(data) {
 }
 
 const reasons = {
+  skill_read_unverified: '未确认指定技能已读取',
   decision_required: '等待用户决定', scope_conflict: '修改范围冲突', baseline_changed: '工作区基线已变化',
   workspace_changed: '工作区已变化', workspace_busy: '工作区有其他写入任务', checks_not_passed: '指定测试缺失或未通过',
   plan_not_ready: '规划仍有待决问题', missing_or_changed_session: '会话缺失或已变化',
